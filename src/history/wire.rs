@@ -276,8 +276,7 @@ mod tests {
 
     #[test]
     fn numeric_string_parses() {
-        let (n, d) =
-            normalize_split_ratio(Some(&json!("3")), Some(&json!("2"))).unwrap();
+        let (n, d) = normalize_split_ratio(Some(&json!("3")), Some(&json!("2"))).unwrap();
         assert_eq!((n, d), (Some(3), Some(2)));
     }
 

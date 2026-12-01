@@ -28,6 +28,23 @@ pub fn f64_to_money_with_currency(value: f64, currency: Currency) -> Money {
     Money::new(decimal, currency).expect("currency metadata available")
 }
 
+/// Like `f64_to_money_with_currency` but keeps sub-minor-unit precision.
+///
+/// `Money::new` rounds to the currency's minor units, which turns real
+/// fractional-cent payouts (0.005, 0.052) into different amounts and skews
+/// dividend adjustment factors. paft's derived `Deserialize` is the only
+/// non-rounding constructor, so build through it. Non-finite input yields zero.
+#[must_use]
+pub fn f64_to_money_unrounded(value: f64, currency: Currency) -> Money {
+    if !value.is_finite() {
+        return f64_to_money_with_currency(0.0, currency);
+    }
+    // Shortest round-trip decimal string; `Decimal::from_f64` would carry binary noise.
+    let wire = serde_json::json!({ "amount": value.to_string(), "currency": &currency });
+    serde_json::from_value::<Money>(wire)
+        .unwrap_or_else(|_| f64_to_money_with_currency(value, currency))
+}
+
 /// Convert i64 to Money with specified currency (no precision loss)
 ///
 /// # Panics
@@ -197,10 +214,10 @@ pub fn string_to_transaction_type(s: &str) -> TransactionType {
 #[must_use]
 pub fn string_to_period(s: &str) -> Period {
     if s.trim().is_empty() {
-        return "UNKNOWN".parse().map_or(Period::Year { year: 1970 }, |p| p);
+        return "UNKNOWN".parse().unwrap_or(Period::Year { year: 1970 });
     }
     s.parse()
-        .unwrap_or_else(|_| "UNKNOWN".parse().map_or(Period::Year { year: 1970 }, |p| p))
+        .unwrap_or_else(|_| "UNKNOWN".parse().unwrap_or(Period::Year { year: 1970 }))
 }
 
 /// Convert String to `RecommendationGrade` enum
@@ -219,4 +236,37 @@ pub fn string_to_recommendation_action(s: &str) -> RecommendationAction {
     token_nonempty
         .parse()
         .unwrap_or(RecommendationAction::Maintain)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn usd() -> Currency {
+        Currency::Iso(IsoCurrency::USD)
+    }
+
+    #[test]
+    fn unrounded_keeps_sub_cent_amounts() {
+        for s in ["0.005", "0.052", "0.185", "0.065", "1.23"] {
+            let m = f64_to_money_unrounded(s.parse().unwrap(), usd());
+            assert_eq!(m.amount().to_string(), s);
+            assert_eq!(m.currency(), &usd());
+        }
+    }
+
+    #[test]
+    fn unrounded_non_finite_is_zero() {
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let m = f64_to_money_unrounded(v, usd());
+            assert_eq!(m.amount(), rust_decimal::Decimal::ZERO);
+            assert_eq!(m.currency(), &usd());
+        }
+    }
+
+    #[test]
+    fn rounded_helper_still_rounds() {
+        let m = f64_to_money_with_currency(0.005, usd());
+        assert_eq!(m.amount().to_string(), "0.01");
+    }
 }

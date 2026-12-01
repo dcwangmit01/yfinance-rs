@@ -604,7 +604,7 @@ pub(super) async fn shares(
 
     let counts = timestamps
         .into_iter()
-        .zip(values.into_iter())
+        .zip(values)
         .filter_map(|(ts, val)| {
             val.reported_value
                 .and_then(|rv| rv.raw)
