@@ -45,6 +45,31 @@ pub fn f64_to_money_unrounded(value: f64, currency: Currency) -> Money {
         .unwrap_or_else(|_| f64_to_money_with_currency(value, currency))
 }
 
+/// Undo the f32 -> f64 widening of Yahoo's JSON prices.
+///
+/// Yahoo serializes prices as f32 (`213.32` arrives as `213.32000732421875`).
+/// If `v` is exactly an f32 value, return the f32's shortest decimal; any
+/// other value (already-clean f64, NaN) passes through unchanged.
+#[allow(clippy::cast_possible_truncation)]
+pub(crate) fn f32_wire_canonical(v: f64) -> f64 {
+    let f = v as f32;
+    if f64::from(f) == v {
+        f.to_string().parse().unwrap_or(v)
+    } else {
+        v
+    }
+}
+
+/// `f64_to_money_unrounded` with the currency-string fallback (USD) of
+/// `f64_to_money_with_currency_str`.
+#[must_use]
+pub fn f64_to_money_unrounded_str(value: f64, currency_str: Option<&str>) -> Money {
+    let currency = currency_str
+        .and_then(|s| Currency::from_str(s).ok())
+        .unwrap_or(Currency::Iso(IsoCurrency::USD));
+    f64_to_money_unrounded(value, currency)
+}
+
 /// Convert i64 to Money with specified currency (no precision loss)
 ///
 /// # Panics
@@ -261,6 +286,35 @@ mod tests {
             let m = f64_to_money_unrounded(v, usd());
             assert_eq!(m.amount(), rust_decimal::Decimal::ZERO);
             assert_eq!(m.currency(), &usd());
+        }
+    }
+
+    #[test]
+    fn f32_wire_canonical_strips_widening_noise() {
+        for (wire, want) in [
+            (150.199_996_948_242_2_f64, 150.2_f64),
+            (213.320_007_324_218_75, 213.32),
+            (0.004_000_000_189_989_805, 0.004),
+        ] {
+            assert_eq!(f32_wire_canonical(wire), want);
+            let m = f64_to_money_unrounded_str(f32_wire_canonical(wire), Some("USD"));
+            assert_eq!(m.amount().to_string(), want.to_string());
+        }
+    }
+
+    #[test]
+    fn f32_wire_canonical_leaves_non_f32_values() {
+        assert_eq!(f32_wire_canonical(0.0012345), 0.0012345);
+        let m = f64_to_money_unrounded_str(f32_wire_canonical(0.0012345), None);
+        assert_eq!(m.amount().to_string(), "0.0012345");
+        assert!(f32_wire_canonical(f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn unrounded_str_non_finite_is_zero() {
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let m = f64_to_money_unrounded_str(f32_wire_canonical(v), Some("USD"));
+            assert_eq!(m.amount(), rust_decimal::Decimal::ZERO);
         }
     }
 
