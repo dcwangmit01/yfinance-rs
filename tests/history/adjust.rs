@@ -11,8 +11,9 @@ async fn history_auto_adjust_and_actions() {
 
     // Three days:
     // t1=1000 (before 2:1 split), t2=2000 (split date), t3=3000 (dividend date)
-    // OHLC all ~100, volume = 10 each day
-    // adjclose encodes: 0.5 factor on t1 (split), 1.0 on t2, 0.99 on t3 (dividend)
+    // Yahoo shape: quote OHLC is already split-adjusted (close 50 -> 100 across the split),
+    // volume is already split-adjusted too, and adjclose additionally folds in the dividend
+    // (0.99 factor on t3).
     let body = r#"{
       "chart":{
         "result":[
@@ -20,11 +21,11 @@ async fn history_auto_adjust_and_actions() {
             "timestamp":[1000,2000,3000],
             "indicators":{
               "quote":[{
-                "open":[100.0,100.0,100.0],
-                "high":[101.0,101.0,101.0],
-                "low":[99.0,99.0,99.0],
-                "close":[100.0,100.0,100.0],
-                "volume":[10,10,10]
+                "open":[50.0,100.0,100.0],
+                "high":[50.5,101.0,101.0],
+                "low":[49.5,99.0,99.0],
+                "close":[50.0,100.0,100.0],
+                "volume":[20,10,10]
               }],
               "adjclose":[{"adjclose":[50.0,100.0,99.0]}]
             },
@@ -66,7 +67,7 @@ async fn history_auto_adjust_and_actions() {
     assert!(resp.adjusted);
     assert_eq!(resp.candles.len(), 3);
 
-    // t1 (1000): prices halved, volume doubled due to 2:1 split after this candle
+    // t1 (1000): prices already split-adjusted by Yahoo (factor 1.0); volume passes through
     let c0 = &resp.candles[0];
     assert!((money_to_f64(&c0.open) - 50.0).abs() < 1e-9);
     assert!((money_to_f64(&c0.high) - 50.5).abs() < 1e-9);

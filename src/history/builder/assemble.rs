@@ -21,6 +21,7 @@ pub fn assemble_candles(
         let mut high = getter_f64(&q.high);
         let mut low = getter_f64(&q.low);
         let mut close = getter_f64(&q.close);
+        // Yahoo's chart volume is already split-adjusted; never rescale it here.
         let volume0 = q.volume.get(i).and_then(|x| *x);
 
         let raw_close_val = close.unwrap_or(f64::NAN);
@@ -41,17 +42,6 @@ pub fn assemble_candles(
                 *v *= pf;
             }
 
-            let volume_adj = volume0.map(|v| {
-                #[allow(clippy::cast_precision_loss)]
-                let v_adj = (v as f64) * cum_split_after[i];
-                if v_adj.is_finite() && v_adj >= 0.0 {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    (v_adj.round() as u64)
-                } else {
-                    v
-                }
-            });
-
             if let (Some(ov), Some(hv), Some(lv), Some(cv)) = (open, high, low, close) {
                 out.push(Candle {
                     ts: i64_to_datetime(t),
@@ -64,7 +54,7 @@ pub fn assemble_candles(
                     } else {
                         None
                     },
-                    volume: volume_adj,
+                    volume: volume0,
                 });
             } else if keepna {
                 out.push(Candle {
@@ -113,4 +103,35 @@ pub fn assemble_candles(
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_adjust_passes_yahoo_volume_through_unchanged() {
+        let q = QuoteBlock {
+            open: vec![Some(100.0); 3],
+            high: vec![Some(101.0); 3],
+            low: vec![Some(99.0); 3],
+            close: vec![Some(100.0); 3],
+            volume: vec![Some(18853), Some(7), Some(5)],
+        };
+        let adj = [Some(4.0), Some(100.0), Some(99.0)];
+        let cum_split_after = [0.04, 10.0, 1.0];
+
+        let out = assemble_candles(
+            &[1000, 2000, 3000],
+            &q,
+            &adj,
+            true,
+            false,
+            &cum_split_after,
+            Some("USD"),
+        );
+
+        let vols: Vec<_> = out.iter().map(|c| c.volume).collect();
+        assert_eq!(vols, vec![Some(18853), Some(7), Some(5)]);
+    }
 }
